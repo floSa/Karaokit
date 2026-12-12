@@ -17,6 +17,7 @@ dans un lecteur web.
 - [Architecture](#architecture)
 - [Documentation](#documentation)
 - [Démarrage](#démarrage)
+- [Avec Docker](#avec-docker)
 - [Configuration](#configuration)
 - [API](#api)
 - [Tests](#tests)
@@ -100,10 +101,42 @@ puis construit l'application web. Le premier traitement télécharge les modèle
 | Application | http://localhost:8765 | Playlist, recherche, lecteur, éditeur |
 | Développement web | http://localhost:5173 | `cd web && npm run dev`, avec `karaoke serve` lancé en parallèle |
 
+## Avec Docker
+
+Le conteneur ne contient **que le lecteur** : l'application web construite et le
+serveur (bibliothèque standard Python). Ni torch, ni Demucs, ni WhisperX, ni modèles :
+l'image pèse environ 120 Mo et tourne sur une machine sans carte graphique. Les
+karaokés se **fabriquent sur le PC** (`uv run karaoke build …`) puis le conteneur lit
+le dossier de la bibliothèque, monté en volume.
+
+```bash
+docker compose up -d --build                     # http://127.0.0.1:8015
+KK_DATA=/chemin/vers/library docker compose up -d   # autre bibliothèque
+docker compose logs -f lecteur
+docker compose down
+```
+
+| Variable | Défaut | Effet |
+|---|---|---|
+| `KK_DATA` | `./web/public/library` | Dossier de la bibliothèque sur l'hôte, monté sur `/app/data` |
+| `KK_PORT` | `8015` | Port publié sur l'hôte (le port interne reste `8015`) |
+| `KK_BIND` | `127.0.0.1` | Adresse d'écoute sur l'hôte (`0.0.0.0` pour le réseau local) |
+
+**Ce que le conteneur fait** : lecture, recherche dans la bibliothèque, playlist,
+éditeur de synchronisation (il écrit `karaoke.json`, `lyrics.lrc`, `index.json` et
+`playlist.json` dans le volume, qui doit donc être accessible en écriture à l'uid 1000).
+Sonde de santé : `GET /api/health` (`{"ok": true, "songs": N, "build": false}`).
+
+**Ce qu'il ne fait pas** : fabriquer un karaoké. L'explorateur de musique est vide et
+tout ajout de fichier audio répond `503` avec le message « Fabrication indisponible
+ici ». Service compose `lecteur`, image `karaokit-lecteur:local`, utilisateur non-root
+(uid 1000), mémoire limitée à 256 Mo.
+
 ## Configuration
 
-Le projet n'utilise pas de variables d'environnement : tout passe par les options de
-la ligne de commande.
+Hors Docker, une seule variable d'environnement : `KARAOKIT_LIBRARY` déplace la
+bibliothèque par défaut (`web/public/library`) pour toutes les commandes. Le reste
+passe par les options de la ligne de commande.
 
 **`karaoke serve`**
 
@@ -138,6 +171,7 @@ Exposée par `karaoke serve` ; détail des formats dans
 
 | Méthode | Route | Rôle |
 |---|---|---|
+| `GET` | `/api/health` | Sonde de santé : nombre de morceaux, fabrication possible ou non |
 | `GET` | `/library/<chemin>` | Fichiers de la bibliothèque (requêtes `Range` acceptées) |
 | `GET` / `POST` / `PUT` / `DELETE` | `/api/playlist` | Lire, ajouter, réordonner, vider la playlist |
 | `DELETE` | `/api/playlist/<id>` | Retirer un titre |
@@ -154,8 +188,8 @@ Exposée par `karaoke serve` ; détail des formats dans
 uv run --group dev pytest tests/
 ```
 
-**22 tests unitaires** sur la logique pure (formats, alignement, recherche, vérification
-des paroles, service des fichiers, playlist). Test de bout en bout du lecteur dans
+**23 tests unitaires** sur la logique pure (formats, alignement, recherche, vérification
+des paroles, service des fichiers, playlist, mode lecteur seul). Test de bout en bout du lecteur dans
 Chromium (délai avant le premier son, seek, fluidité, précision du surlignage) :
 
 ```bash
@@ -195,7 +229,9 @@ Karaokit/
 │   └── split_existing_lines.py
 ├── tests/test_core.py        # tests unitaires
 ├── docs/                     # cadrage, architecture, étude
-├── pyproject.toml            # dépendances (variantes gpu / cpu)
+├── Dockerfile                # image du lecteur seul (sans torch ni modèles)
+├── docker-compose.yml        # service `lecteur` (port 8015, volume de la bibliothèque)
+├── pyproject.toml            # dépendances (variantes gpu / cpu, groupe serveur)
 └── uv.lock
 ```
 
