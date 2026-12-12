@@ -11,6 +11,7 @@ traités restent dans la bibliothèque).
 
 from __future__ import annotations
 
+import importlib.util
 import itertools
 import json
 import threading
@@ -29,6 +30,18 @@ STAGES = {
     "sync": "synchronisation mot-à-mot",
     "writing": "écriture",
 }
+
+
+# Message renvoyé quand l'environnement ne sait pas fabriquer (image du lecteur seul).
+FABRICATION_INDISPONIBLE = (
+    "Fabrication indisponible ici (lecteur seul, sans torch ni modèles) : "
+    "fabrique les karaokés sur le PC avec `uv run karaoke build`, puis copie-les dans la bibliothèque."
+)
+
+
+def fabrication_disponible() -> bool:
+    """Vrai si les dépendances lourdes (torch, demucs) sont installées."""
+    return all(importlib.util.find_spec(m) is not None for m in ("torch", "demucs"))
 
 
 @dataclass

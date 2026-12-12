@@ -239,6 +239,46 @@ def test_playlist_add_reorder_remove_persist():
     assert q.snapshot()[0]["status"] == "cancelled"  # retiré avant traitement -> annulé
 
 
+def test_server_without_build_refuses_files_cleanly():
+    """Image du lecteur seul : ajout de fichiers refusé (503 + message), lecture OK."""
+    import json as _json
+    import tempfile
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    from karaoke.server import make_handler
+
+    lib = Path(tempfile.mkdtemp())
+    (lib / "a").mkdir()
+    (lib / "a" / "karaoke.json").write_text(_json.dumps({"slug": "a", "title": "A"}))
+    q = JobQueue(lib)
+    pl = Playlist(lib, q)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0),
+                                make_handler(lib, lib, [], q, pl, None, can_build=False))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+
+    def post(path, body):
+        req = urllib.request.Request(base + path, data=_json.dumps(body).encode(), method="POST")
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, _json.loads(r.read())
+        except urllib.error.HTTPError as exc:
+            return exc.code, _json.loads(exc.read())
+
+    try:
+        with urllib.request.urlopen(base + "/api/health") as r:
+            assert _json.loads(r.read()) == {"ok": True, "songs": 1, "build": False}
+        code, data = post("/api/playlist", {"paths": ["/m/x.flac"]})
+        assert code == 503 and "indisponible" in data["error"]
+        assert post("/api/jobs", {"paths": ["/m/x.flac"]})[0] == 503
+        assert post("/api/playlist", {"slugs": ["a"]})[0] == 200  # la lecture reste possible
+    finally:
+        httpd.shutdown()
+
+
 def _run_all():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

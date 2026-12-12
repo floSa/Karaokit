@@ -4,6 +4,7 @@ d'enregistrer des corrections de synchro depuis l'éditeur du lecteur.
 - GET /                -> app web (web/dist)
 - GET /library/...     -> fichiers de la bibliothèque (audio, json) EN DIRECT
 - POST /api/save/<slug>-> réécrit karaoke.json + lyrics.lrc + index.json
+- GET  /api/health      -> état (sonde) : nombre de morceaux, fabrication possible ou non
 - GET  /api/music?path=… -> parcourt la musique (dossiers + fichiers audio)
 - GET  /api/jobs        -> file de traitement (progression)
 - POST /api/jobs        -> ajoute des morceaux/dossiers à traiter {paths, language}
@@ -37,7 +38,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import config, lrc
-from .jobs import AUDIO_EXTS, JobQueue, expand_audio
+from .jobs import AUDIO_EXTS, FABRICATION_INDISPONIBLE, JobQueue, expand_audio, fabrication_disponible
 from .playlist import MusicIndex, Playlist, matches
 from .pipeline import _update_index
 from .transcribe import Line, Word
@@ -140,7 +141,9 @@ def search_library(lib_root: Path, query: str, limit: int = 60) -> list[dict]:
 
 def make_handler(app_root: Path, lib_root: Path, music_roots: list[Path] | None = None,
                  jobs: JobQueue | None = None, playlist: Playlist | None = None,
-                 index: MusicIndex | None = None):
+                 index: MusicIndex | None = None, can_build: bool = True):
+    """`can_build=False` (image du lecteur seul) : les ajouts de fichiers à
+    fabriquer sont refusés avec un message clair (503) au lieu d'échouer plus loin."""
     music_roots = music_roots or []
 
     class Handler(BaseHTTPRequestHandler):
@@ -165,8 +168,13 @@ def make_handler(app_root: Path, lib_root: Path, music_roots: list[Path] | None 
                     return self._json(200, {**list_music(music_roots, rel), "roots": [str(r) for r in music_roots]})
                 except (PermissionError, OSError) as exc:
                     return self._json(403, {"error": str(exc)})
+            if path == "/api/health":
+                return self._json(200, {"ok": True, "songs": len(list(lib_root.glob("*/karaoke.json"))),
+                                        "build": bool(jobs) and can_build})
             if path == "/api/jobs":
-                return self._json(200, {"jobs": jobs.snapshot() if jobs else [], "enabled": jobs is not None})
+                return self._json(200, {"jobs": jobs.snapshot() if jobs else [],
+                                        "enabled": jobs is not None and can_build,
+                                        **({} if can_build else {"error": FABRICATION_INDISPONIBLE})})
             if path == "/api/playlist" and playlist:
                 return self._json(200, {"items": playlist.snapshot()})
             if path == "/api/search":
@@ -237,6 +245,8 @@ def make_handler(app_root: Path, lib_root: Path, music_roots: list[Path] | None 
             if path == "/api/playlist" and playlist:
                 try:
                     payload = self._read_json()
+                    if payload.get("paths") and not can_build:
+                        return self._json(503, {"error": FABRICATION_INDISPONIBLE})
                     files = self._allowed_files(payload.get("paths", []))
                     added = playlist.add([str(s) for s in payload.get("slugs", [])], files,
                                          payload.get("language"))
@@ -246,6 +256,8 @@ def make_handler(app_root: Path, lib_root: Path, music_roots: list[Path] | None 
                     return self._json(400, {"error": str(exc)})
                 return self._json(200, {"added": added, "items": playlist.snapshot()})
             if path == "/api/jobs" and jobs:
+                if not can_build:
+                    return self._json(503, {"error": FABRICATION_INDISPONIBLE})
                 try:
                     payload = self._read_json()
                     files = self._allowed_files(payload.get("paths", []))
@@ -385,15 +397,20 @@ def serve(port: int = 8765, app_root: Path | None = None, lib_root: Path | None 
         raise RuntimeError(
             f"App web non construite ({app_root}). Lance d'abord : cd web && npm run build"
         )
+    can_build = fabrication_disponible()
     jobs = JobQueue(lib_root, device=device)
     playlist = Playlist(lib_root, jobs)
     index = MusicIndex(music_roots)
     index.refresh()  # indexation en tâche de fond (~3 s pour quelques milliers de morceaux)
     httpd = ThreadingHTTPServer(("0.0.0.0", port),
-                                make_handler(app_root, lib_root, music_roots, jobs, playlist, index))
+                                make_handler(app_root, lib_root, music_roots, jobs, playlist, index,
+                                             can_build=can_build))
     httpd.daemon_threads = True
     print(f"Karaokit sur http://localhost:{port}  — Ctrl+C pour arrêter")
+    print(f"   Bibliothèque : {lib_root}")
     print("   Musique parcourable : " + (", ".join(map(str, music_roots)) or "aucune (--music DOSSIER)"))
+    if not can_build:
+        print("   Fabrication : indisponible (lecteur seul, torch/demucs absents)")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
