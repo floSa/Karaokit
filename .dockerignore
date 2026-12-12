@@ -1,0 +1,13 @@
+# Contexte minimal : seuls le paquet Python, le lock et les sources web entrent.
+*
+!pyproject.toml
+!uv.lock
+!karaoke/
+!web/
+web/node_modules
+web/dist
+# Karaokés fabriqués (volumineux, droits d'auteur) : fournis par le volume
+web/public/library/*/
+web/public/library/playlist.json
+**/__pycache__
+**/*.pyc

@@ -1,0 +1,15 @@
+# Lecteur Karaokit (sans la fabrication) : `docker compose up -d --build`
+# puis http://127.0.0.1:8015. Même fichier sur le PC et sur le homelab
+# (le homelab l'étend avec `extends:` et surcharge nom, réseau, volume).
+services:
+  lecteur:
+    build: .
+    image: karaokit-lecteur:local
+    ports:
+      - "${KK_BIND:-127.0.0.1}:${KK_PORT:-8015}:8015"
+    volumes:
+      # Bibliothèque des karaokés fabriqués sur le PC (un dossier par morceau +
+      # index.json). En écriture : l'éditeur de synchro et la playlist y écrivent.
+      - ${KK_DATA:-./web/public/library}:/app/data
+    restart: unless-stopped
+    mem_limit: 256m
