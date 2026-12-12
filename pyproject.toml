@@ -21,6 +21,10 @@ karaoke = "karaoke.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
+# Lecteur seul (image Docker) : `karaoke serve` n'utilise que la bibliothèque
+# standard (torch, demucs, whisperx sont importés à la demande). Installer avec
+# `uv sync --only-group serveur` : ni le projet ni ses dépendances lourdes.
+serveur = []
 
 [tool.uv]
 conflicts = [[{ extra = "cpu" }, { extra = "gpu" }]]
